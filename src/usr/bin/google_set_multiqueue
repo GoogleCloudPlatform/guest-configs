@@ -365,7 +365,7 @@ function set_xps_affinity() {
     ct6e-* | \
     g4-* | \
     m4n-*-224* | \
-    tpu7-* | tpu7x-* | tpu8i-* | tpu8t-* | \
+    tpu7-* | tpu7x-* | tpu8t-* | \
     u3-* | u4c-* | u4p-* )
       # Fall through to configure XPS.
       ;;
@@ -596,6 +596,41 @@ function apply_xseries_configs() {
   done
 }
 
+# Enable hardware GRO and NAPI hard-IRQ deferral for tpu8i-*-metal IDPF devices.
+# Must run before IRQ affinity binding because toggling rx-gro-hw triggers an
+# IDPF soft reset.
+function apply_tpu8i_metal_idpf_configs() {
+  for eth_dev in $(get_pci_network_interfaces); do
+    if ! is_idpf "$eth_dev"; then
+      continue
+    fi
+
+    # Offload GRO packet coalescing to hardware to reduce receive CPU and
+    # softirq overhead at high packet rates.
+    if ! ethtool -K "${eth_dev}" rx-gro-hw on > /dev/null 2>&1; then
+      echo "Failed to enable rx-gro-hw for ${eth_dev}."
+    fi
+
+    # Set a 35 us GRO flush timer, which activates napi_defer_hard_irqs and
+    # bounds flush latency. Skip if already configured (e.g. by user).
+    local gro_timeout_path="${ROOT_DIR}sys/class/net/${eth_dev}/gro_flush_timeout"
+    if [[ -r "${gro_timeout_path}" && -w "${gro_timeout_path}" ]]; then
+      if [[ "$(cat "${gro_timeout_path}")" == "0" ]]; then
+        echo 35000 > "${gro_timeout_path}"
+      fi
+    fi
+
+    # Defer re-enabling hard IRQs for 1 empty NAPI poll under sustained load
+    # to reduce interrupt overhead. Skip if already configured (e.g. by user).
+    local napi_defer_path="${ROOT_DIR}sys/class/net/${eth_dev}/napi_defer_hard_irqs"
+    if [[ -r "${napi_defer_path}" && -w "${napi_defer_path}" ]]; then
+      if [[ "$(cat "${napi_defer_path}")" == "0" ]]; then
+        echo 1 > "${napi_defer_path}"
+      fi
+    fi
+  done
+}
+
 echo "Running $(basename $0)."
 machine_type=$(get_metadata "instance/machine-type")
 echo "Machine type: $machine_type"
@@ -610,6 +645,9 @@ is_multinic_accelerator_platform
 IS_MULTINIC_ACCELERATOR_PLATFORM=$?
 
 set_idpf_configs
+if [[ "${machine_type##*/}" == tpu8i-*-metal ]]; then
+  apply_tpu8i_metal_idpf_configs
+fi
 
 for dev in $VIRTIO_NET_DEVS
 do
