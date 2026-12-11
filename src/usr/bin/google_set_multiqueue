@@ -365,7 +365,6 @@ function set_xps_affinity() {
     ct6e-* | \
     g4-* | \
     m4n-*-224* | \
-    tpu7-* | tpu7x-* | tpu8i-* | tpu8t-* | \
     u3-* | u4c-* | u4p-* )
       # Fall through to configure XPS.
       ;;
