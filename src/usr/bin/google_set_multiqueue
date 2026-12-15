@@ -59,6 +59,36 @@ function get_metadata() {
     "http://${METADATA_SERVER}/computeMetadata/v1/${path}"
 }
 
+declare -A MDS_INTERFACE_INDICES=()
+declare -A MDS_INTERFACE_HAS_PNIC_ID=()
+
+# Fetches instance/network-interfaces/ once and caches per-interface metadata.
+function load_network_interface_metadata() {
+  local mds_output
+  mds_output=$(get_metadata "instance/network-interfaces/?recursive=true&alt=text") || return 0
+  if [[ -z "${mds_output}" ]]; then
+    return 0
+  fi
+
+  # Each recursive alt=text line has the form "<idx>/<field> <value>", such as
+  # "0/physical-nic-id 0". Split on the first space and extract the numeric
+  # interface index and field path.
+  local key val idx field
+  while IFS=' ' read -r key val; do
+    if [[ ! "${key}" =~ ^([0-9]+)/(.+)$ ]]; then
+      continue
+    fi
+    idx="${BASH_REMATCH[1]}"
+    field="${BASH_REMATCH[2]}"
+    # Record every interface index seen so contains_pnic_ids() can verify that
+    # all interfaces expose a physical-nic-id.
+    MDS_INTERFACE_INDICES["${idx}"]=1
+    if [[ "${field}" == "physical-nic-id" ]]; then
+      MDS_INTERFACE_HAS_PNIC_ID["${idx}"]=1
+    fi
+  done <<< "${mds_output}"
+}
+
 A4X_ALL_CPUS_MASK="0000ffff,ffffffff,ffffffff,ffffffff,ffffffff"
 IDPF_RX_RING_LENGTH="4096"
 IDPF_TX_RING_LENGTH="4096"
@@ -167,22 +197,18 @@ function set_irq_range_gve() {
   echo "$bind_cores_index"
 }
 
-# returns 0 (success) if the all the interfaces contains pnic_id on the Metadats server.
+# returns 0 (success) if all interfaces contain physical-nic-id on the Metadata server.
 function contains_pnic_ids() {
-  local interfaces=$(get_metadata "instance/network-interfaces/")
-
   # If there are somehow no interfaces, then we don't have any pnic ids!
-  if [[ -z "$interfaces" ]]; then
+  if (( ${#MDS_INTERFACE_INDICES[@]} == 0 )); then
     return 1
   fi
 
-  for interface in $interfaces; do
-    echo "Interface: $interface"
-
-    local network_interfaces_mds_attributes=$(get_metadata "instance/network-interfaces/$interface/")
-
-    if ! echo "$network_interfaces_mds_attributes" | grep -q "physical-nic-id"; then
-      echo "physical-nic-id NOT found in interface $interface"
+  local idx
+  for idx in "${!MDS_INTERFACE_INDICES[@]}"; do
+    echo "Interface: ${idx}/"
+    if [[ -z "${MDS_INTERFACE_HAS_PNIC_ID[${idx}]:-}" ]]; then
+      echo "physical-nic-id NOT found in interface ${idx}/"
       return 1
     fi
   done
@@ -633,6 +659,7 @@ function apply_tpu8i_metal_idpf_configs() {
 echo "Running $(basename $0)."
 machine_type=$(get_metadata "instance/machine-type")
 echo "Machine type: $machine_type"
+load_network_interface_metadata
 
 if [[ "$machine_type" =~ x[4-5]- ]]; then
   apply_xseries_configs
