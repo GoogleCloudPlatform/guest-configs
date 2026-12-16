@@ -36,9 +36,11 @@ declare SYS_PREPEND_PATH="${GCE_NIC_NAMING_FAKEROOT:-}/sys"
 declare OS_RELEASE_PATH="${GCE_NIC_NAMING_FAKEROOT:-}/etc/os-release"
 declare PROC_CMDLINE_PATH="${GCE_NIC_NAMING_FAKEROOT:-}/proc/cmdline"
 # 0x8086:0x1452 is the vendor and device ID for Intel IDPF PF
-readonly ETHERNET_DEVICES_VENDORS=('8086:1452')
+# 0x8086:0x11df is the native vendor and device ID for Intel IDPF PF
+readonly ETHERNET_DEVICES_VENDORS=('8086:1452' '8086:11df')
 # 0x8086:0x145c is the vendor and device ID for Intel IDPF VF for RDMA
-readonly IRDMA_DEVICES_VENDORS=('8086:145c')
+# 0x8086:0x0de2 is the native vendor and device ID for Intel IDPF VF for RDMA
+readonly IRDMA_DEVICES_VENDORS=('8086:145c' '8086:0de2')
 # 0x15b3:0x101e is the vendor and device ID for Mellanox CX7
 # 0x15b3:0x1023 is the vendor and device ID for Mellanox CX8
 # 0x15b3:0x1025 is the vendor and device ID for Mellanox CX9
