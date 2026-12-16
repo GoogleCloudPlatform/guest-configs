@@ -61,6 +61,7 @@ function get_metadata() {
 
 declare -A MDS_INTERFACE_INDICES=()
 declare -A MDS_INTERFACE_HAS_PNIC_ID=()
+declare -A MDS_MAC_TO_NIC_TYPE=()
 
 # Fetches instance/network-interfaces/ once and caches per-interface metadata.
 function load_network_interface_metadata() {
@@ -73,6 +74,8 @@ function load_network_interface_metadata() {
   # Each recursive alt=text line has the form "<idx>/<field> <value>", such as
   # "0/physical-nic-id 0". Split on the first space and extract the numeric
   # interface index and field path.
+  local -A idx_to_mac=()
+  local -A idx_to_nic_type=()
   local key val idx field
   while IFS=' ' read -r key val; do
     if [[ ! "${key}" =~ ^([0-9]+)/(.+)$ ]]; then
@@ -83,10 +86,29 @@ function load_network_interface_metadata() {
     # Record every interface index seen so contains_pnic_ids() can verify that
     # all interfaces expose a physical-nic-id.
     MDS_INTERFACE_INDICES["${idx}"]=1
-    if [[ "${field}" == "physical-nic-id" ]]; then
-      MDS_INTERFACE_HAS_PNIC_ID["${idx}"]=1
-    fi
+    case "${field}" in
+      physical-nic-id)
+        MDS_INTERFACE_HAS_PNIC_ID["${idx}"]=1
+        ;;
+      mac)
+        idx_to_mac["${idx}"]="${val,,}"
+        ;;
+      nic-type)
+        idx_to_nic_type["${idx}"]="${val}"
+        ;;
+    esac
   done <<< "${mds_output}"
+
+  # Because mac and nic-type arrive on separate lines for each index, join them
+  # into MDS_MAC_TO_NIC_TYPE after parsing all lines.
+  local mac nic_type
+  for idx in "${!idx_to_mac[@]}"; do
+    mac="${idx_to_mac[${idx}]}"
+    nic_type="${idx_to_nic_type[${idx}]:-}"
+    if [[ -n "${mac}" && -n "${nic_type}" ]]; then
+      MDS_MAC_TO_NIC_TYPE["${mac}"]="${nic_type}"
+    fi
+  done
 }
 
 A4X_ALL_CPUS_MASK="0000ffff,ffffffff,ffffffff,ffffffff,ffffffff"
@@ -250,12 +272,33 @@ function is_gvnic() {
 # but NOT an IRDMA device.
 function is_idpf() {
   local -r nic_name="$1"
-  local -r driver_type=$(ethtool -i $nic_name | grep driver)
+  local driver_type
+  driver_type=$(ethtool -i "${nic_name}" | grep driver)
 
-  [[ "$driver_type" == *"idpf"* ]] || return 1
+  [[ "${driver_type}" == *"idpf"* ]] || return 1
 
-  local -r infiniband_path="${ROOT_DIR}sys/class/net/"$nic_name"/device/infiniband"
-  [[ -d "$infiniband_path" ]] && return 1
+  # Both Ethernet IDPF and IRDMA interfaces bind the idpf driver. Check the
+  # cached MDS nic-type by lowercase MAC first so IRDMA interfaces are excluded
+  # even if the irdma driver has not finished probing (or is not installed).
+  local -r mac_path="${ROOT_DIR}sys/class/net/${nic_name}/address"
+  if [[ -r "${mac_path}" ]]; then
+    local mac=""
+    read -r mac < "${mac_path}" || true
+    if [[ -n "${mac}" ]]; then
+      local nic_type="${MDS_MAC_TO_NIC_TYPE[${mac,,}]:-}"
+      # Only treat a concrete MDS nic-type as authoritative; otherwise fall
+      # back to the sysfs infiniband directory check below.
+      if [[ -n "${nic_type}" && "${nic_type}" != "NIC_TYPE_UNSPECIFIED" ]]; then
+        [[ "${nic_type}" == "IDPF" ]]
+        return
+      fi
+    fi
+  fi
+
+  # Fallback when sysfs address or MDS nic-type is unavailable: exclude
+  # interfaces that expose an infiniband device directory.
+  local -r infiniband_path="${ROOT_DIR}sys/class/net/${nic_name}/device/infiniband"
+  [[ -d "${infiniband_path}" ]] && return 1
 
   return 0
 }
