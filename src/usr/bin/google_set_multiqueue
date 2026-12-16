@@ -789,18 +789,11 @@ for ((node=0; node<num_numa_nodes; node++)); do
 done
 
 # Assign IRQ binding for network interfaces based on pci bus ordering.
-# Avoid setting binding IRQ on vCPU 0 as it is a busy vCPU being heavily
-# used by the system.
 for ((node=0; node<num_numa_nodes; node++)); do
   ranges=$(get_vcpu_ranges "$node")
 
   declare -a node_irq_ranges=()
   unpack_cpu_ranges "${ranges}" node_irq_ranges
-
-  if [[ $node -eq 0 ]]; then
-    # Skip vCPU 0
-    node_irq_ranges=("${node_irq_ranges[@]:1}")
-  fi
 
   echo -e "\nSetting IRQ affinity with vCPUs on NUMA${node} [${node_irq_ranges[@]}]"
   bind_cores_index=0
