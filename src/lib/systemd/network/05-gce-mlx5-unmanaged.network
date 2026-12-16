@@ -18,9 +18,10 @@
 # representors (mlx5e_rep) remain unmanaged while VM pass-through VFs and
 # managed PFs remain managed.
 #
-# Note: [Match] Property= requires systemd >= v243. Packaging excludes this file
-# on older systemd (< v243, e.g. Ubuntu 18.04 / EL8) so Driver= cannot match
-# all mlx5_core interfaces unconditionally when Property= is unsupported.
+# Note: [Match] Property= requires systemd >= v243; older systemd-networkd
+# ignores unknown Property= and would match Driver= unconditionally. Packaging
+# must prevent active systemd-networkd < v243 from loading this file (e.g. by
+# excluding it or constraining package dependencies/conflicts).
 
 [Match]
 Driver=mlx5_core mlx5e_rep
